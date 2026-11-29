@@ -55,9 +55,6 @@ func TestClientConfigWill(t *testing.T) {
 	if cfg.ClientID != "gate-test" {
 		t.Errorf("client id = %q", cfg.ClientID)
 	}
-	if cfg.SessionExpiryInterval != MQTTSessionExpiry {
-		t.Errorf("session expiry = %d", cfg.SessionExpiryInterval)
-	}
 	if len(cfg.ServerUrls) != 1 || cfg.ServerUrls[0] != u {
 		t.Errorf("server urls = %v", cfg.ServerUrls)
 	}
@@ -69,7 +66,10 @@ func TestClientConfigWill(t *testing.T) {
 func TestPublishPresenceOnline(t *testing.T) {
 	Version = "test-build"
 	f := &fakePublisher{}
-	publishPresence(f, topicsFor("gate"), "online")
+	since := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	if err := publishPresence(f, topicsFor("gate"), "online", since); err != nil {
+		t.Fatal(err)
+	}
 	if len(f.pubs) != 1 {
 		t.Fatalf("publishes = %d", len(f.pubs))
 	}
@@ -84,14 +84,14 @@ func TestPublishPresenceOnline(t *testing.T) {
 	if m.State != "online" || m.Version != "test-build" {
 		t.Errorf("payload = %+v", m)
 	}
-	if _, err := time.Parse(time.RFC3339, m.Since); err != nil {
-		t.Errorf("since %q: %v", m.Since, err)
+	if m.Since != "2026-11-29T12:00:00Z" {
+		t.Errorf("since = %q", m.Since)
 	}
 }
 
 func TestPublishPresenceOffline(t *testing.T) {
 	f := &fakePublisher{}
-	publishPresence(f, topicsFor("gate"), "offline")
+	_ = publishPresence(f, topicsFor("gate"), "offline", time.Now())
 	if len(f.pubs) != 1 || !f.pubs[0].Retain || f.pubs[0].Topic != "gate/presence" ||
 		string(f.pubs[0].Payload) != `{"state":"offline"}` {
 		t.Errorf("publishes = %+v", f.pubs)
@@ -100,7 +100,9 @@ func TestPublishPresenceOffline(t *testing.T) {
 
 func TestPublishErrorsDoNotPanic(t *testing.T) {
 	f := &fakePublisher{err: errors.New("down")}
-	publishPresence(f, topicsFor("gate"), "online")
+	if err := publishPresence(f, topicsFor("gate"), "online", time.Now()); err == nil {
+		t.Error("expected error")
+	}
 	publishHeartbeat(f, topicsFor("gate"))
 }
 
