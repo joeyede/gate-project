@@ -827,6 +827,12 @@ export default function App() {
           if (topic === 'gate/status') {
               lastHeartbeatRef.current = Date.now();
               setNowTick(Date.now());
+              // A heartbeat proves the gate is up: heal a stale retained "offline" (e.g. a
+              // Will that outlived the reconnect) without waiting for the next presence.
+              // Functional update: this handler is a closure from connect time.
+              // offlineSince only matters while offline, so clearing it unconditionally is safe.
+              setGatePresence(prev => (prev === 'offline' ? 'online' : prev));
+              setGateOfflineSince(null);
               return;
           }
           if (topic === 'gate/presence') {
@@ -947,7 +953,9 @@ export default function App() {
         { 
           qos: 1,
           properties: {
-            messageExpiryInterval: 60,
+            // Short expiry: a press the gate can't act on promptly must be dropped, not
+            // delivered late.
+            messageExpiryInterval: 10,
             responseTopic: `gate/responses/${client.options.clientId}`,
             correlationData: Buffer.from(correlationId),
             userProperties: {

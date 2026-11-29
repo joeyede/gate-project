@@ -2,7 +2,7 @@
   "expo": {
     "name": "gate-app",
     "slug": "gate-app",
-    "version": "1.0.26",
+    "version": "1.0.27",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -16,14 +16,14 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.edelfam.control",
-      "buildNumber": "10026",
+      "buildNumber": "10027",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
       "package": "com.edelfam.control",
-      "versionCode": 10026,
+      "versionCode": 10027,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"
