@@ -6,7 +6,7 @@ I am documenting this mainly so I have all the details in case I need to update
 something.  If somebody finds it useful that would be great.
 
 
-This project consists of two main components:
+This project consists of two main components (plus a small CLI, gate-client):
 - **gate-remote**: A Raspberry Pi service that controls physical gate 
   operations via GPIO to a real remote that is wired in to the Pi.  It receives
   commands via MQTT and simulates button presses on the remote. 
@@ -52,29 +52,40 @@ Have a look at the folder for details about app.
 
 
 ## Gate Remote
-The remote service runs on a Raspberry Pi and provides HTTP endpoints for
-controlling various gate functions:
+The remote service runs on a Raspberry Pi, subscribes to MQTT and simulates button
+presses on the physical remote via GPIO:
 - Full open/close
 - Pedestrian access
 - Left/right individual gate control
 
+It also reports its own status so the apps can show whether the gate is reachable
+(topics below).
+
+### MQTT topics
+Prefix `gate` (the Android/iOS apps' DRY RUN mode uses `gate/test` for all of them).
+
+- `<prefix>/control`: commands `{"action":"full|pedestrian|left|right"}`. The sender sets an
+  MQTT 5 response topic `<prefix>/responses/<clientId>` and correlation data; gate-remote
+  replies `{"status":"success|failed","action":...,"error"?}` after pulsing GPIO.
+- `<prefix>/status`: heartbeat `{"hb":"<RFC3339>"}` every minute (not retained), plus one
+  immediately on connect.
+- `<prefix>/presence`: retained `{"state":"online","since":...,"version":...}` once
+  connected and subscribed, refreshed with every heartbeat. A retained Last Will `{"state":"offline"}` is published by the broker about
+  1.5x the 20 s keepalive after the Pi drops; a clean shutdown publishes offline explicitly.
+
+### Gate indicator in the apps
+The web, Android and iOS apps show a second dot next to the broker status, only while
+connected: Gate online / Gate offline (with "since HH:MM" only when seen live) / Gate not
+responding (presence online but no heartbeat for 150 s) / Checking gate... Without presence,
+heartbeats alone decide.
 
 ### Installation
 
-#### Gate Remote (Raspberry Pi)
+1. Set up SSH access: add a `gate-pi` host to `~/.ssh/config` (PiTunnel `uk1.pitunnel.net`,
+   port from the PiTunnel dashboard, key `~/.ssh/id_ed25519`). See
+   [gate-remote/deploy/deploy.md](gate-remote/deploy/deploy.md).
 
-1. Set up SSH access to Raspberry Pi:
-```bash
-./setup-ssh.ps1
-```
-
-1. Deploy to Raspberry Pi:
-```bash
-make build
-make deploy
-```
-
-1. Install service on Raspberry Pi:
+1. Install the service on the Raspberry Pi (first time only):
 ```bash
 sudo mkdir /etc/gate
 sudo cp deploy/gate.env /etc/gate/
@@ -83,17 +94,27 @@ sudo systemctl enable gate
 sudo systemctl start gate
 ```
 
-### Usage
-
+1. Deploy (from `gate-remote/`):
+```bash
+make deploy      # build ARMv6, upload, keep .prev, restart, verify online (auto-rollback), show logs
+make rollback    # restore gate-remote.prev
+make status      # systemctl status
+make logs        # recent journal
+make deploy PI=joey@<lan-ip>   # same, over the local network
+```
 
 ### Security
 The system uses HiveMQ credentials so that only authorised users can access the
 gate
 
 ### Development
-- Build gate-remote for Windows: `make build-windows`
-- Build gate-remote for Raspberry Pi: `make build`
+- Unit tests (no broker or GPIO needed): `cd gate-remote && go test ./...`
+- Build for Raspberry Pi: `make build`
+- Emulator for the apps' DRY RUN mode: copy `gate-remote/.env.emulator.example` to
+  `.env.emulator`, then `make emulator` (= `go run . -prefix gate/test -mock-gpio`)
 - Client can be built using standard Go tools
+- `gate-app/scripts/setup-hooks.js` (run by `npm install`) installs a pre-commit hook that bumps
+  the gate-app patch version (in the same commit) when a commit changes `gate-app/`
 
 ## Circuit board design
 Designed using https://github.com/bancika/diy-layout-creator

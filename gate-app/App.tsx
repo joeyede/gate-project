@@ -1,4 +1,4 @@
-import React, { useState, useEffect, Fragment } from 'react';
+import React, { useState, useEffect, useRef, Fragment } from 'react';
 import { StyleSheet, View, Text, ActivityIndicator, TextInput, TouchableOpacity, Switch, Animated, Platform, GestureResponderEvent } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MaterialIcons, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -158,6 +158,15 @@ export default function App() {
   const [isAutoReconnecting, setIsAutoReconnecting] = useState(false); // Track auto-reconnection attempts
   const [onFreshLoginScreen, setOnFreshLoginScreen] = useState(true); // True if on login screen before first connect/after logout
   const [forceRenderKey, setForceRenderKey] = useState(0); // Force re-renders on mobile
+  // Gate remote (Raspberry Pi) status, separate from the broker connection above.
+  // gate/presence (retained) says online/offline; gate/status heartbeats (every minute)
+  // catch a Pi that is connected but hung. Before the Pi publishes presence, heartbeats
+  // alone decide.
+  const [gatePresence, setGatePresence] = useState<'unknown' | 'online' | 'offline'>('unknown');
+  const [gateOfflineSince, setGateOfflineSince] = useState<Date | null>(null);
+  const lastHeartbeatRef = useRef<number | null>(null);
+  const connectedAtRef = useRef<number | null>(null);
+  const [nowTick, setNowTick] = useState(Date.now()); // re-evaluates heartbeat staleness
   const [showDebugPanel, setShowDebugPanel] = useState(false); // Toggle debug panel
   const [debugLogs, setDebugLogs] = useState<Array<{timestamp: string, message: string, type: 'info' | 'error' | 'success' | 'warning'}>>([]);
 
@@ -767,6 +776,21 @@ export default function App() {
             }
           });
 
+          connectedAtRef.current = Date.now();
+          mqttClient.subscribe('gate/presence', {
+            qos: 1,
+            properties: {
+              subscriptionIdentifier: 102,
+              userProperties: {
+                app: 'gate-control'
+              }
+            }
+          }, (err) => {
+            if (err) {
+              debugLog(`Subscribe error for gate/presence: ${err}`, 'error', 'mqtt');
+            }
+          });
+
           mqttClient.subscribe('gate/responses/#', {
             qos: 1,
             properties: {
@@ -800,6 +824,38 @@ export default function App() {
 
         mqttClient.on('message', (topic, payload, packet) => {
           debugLog(`Message received: ${topic} - ${payload.toString()}`, 'info', 'mqtt');
+          if (topic === 'gate/status') {
+              lastHeartbeatRef.current = Date.now();
+              setNowTick(Date.now());
+              // A heartbeat proves the gate is up: heal a stale retained "offline" (e.g. a
+              // Will that outlived the reconnect) without waiting for the next presence.
+              // Functional update: this handler is a closure from connect time.
+              // offlineSince only matters while offline, so clearing it unconditionally is safe.
+              setGatePresence(prev => (prev === 'offline' ? 'online' : prev));
+              setGateOfflineSince(null);
+              return;
+          }
+          if (topic === 'gate/presence') {
+              try {
+                  const state = JSON.parse(payload.toString()).state;
+                  if (state === 'online') {
+                      setGatePresence('online');
+                      setGateOfflineSince(null);
+                      // Fresh start for the hung-process check: the Pi sends a heartbeat
+                      // right after announcing online.
+                      lastHeartbeatRef.current = Date.now();
+                  } else if (state === 'offline') {
+                      setGatePresence('offline');
+                      // A retained offline arrives right after subscribing, so we don't know
+                      // when it happened; only a live transition gets a time.
+                      const retained = (packet as any).retain === true;
+                      setGateOfflineSince(retained ? null : new Date());
+                  }
+              } catch (error) {
+                  debugLog(`Error parsing presence: ${error}`, 'error', 'mqtt');
+              }
+              return;
+          }
           if (topic.startsWith('gate/responses/')) {
               try {
                   const data = JSON.parse(payload.toString());
@@ -844,6 +900,11 @@ export default function App() {
           setStatus('Disconnected');
           setIsConnected(false);
           setIsAutoReconnecting(false); // Clear auto-reconnection state
+          // Can't know the gate's state without the broker; re-learn it on reconnect.
+          setGatePresence('unknown');
+          setGateOfflineSince(null);
+          lastHeartbeatRef.current = null;
+          connectedAtRef.current = null;
         });
 
       } catch (error) {
@@ -892,7 +953,9 @@ export default function App() {
         { 
           qos: 1,
           properties: {
-            messageExpiryInterval: 60,
+            // Short expiry: a press the gate can't act on promptly must be dropped, not
+            // delivered late.
+            messageExpiryInterval: 10,
             responseTopic: `gate/responses/${client.options.clientId}`,
             correlationData: Buffer.from(correlationId),
             userProperties: {
@@ -1056,6 +1119,41 @@ export default function App() {
     </View>
   );
 
+  // Re-check heartbeat staleness periodically; no message arriving is the signal.
+  useEffect(() => {
+    if (!isConnected) return;
+    const id = setInterval(() => setNowTick(Date.now()), 10_000);
+    return () => clearInterval(id);
+  }, [isConnected]);
+
+  // gate-remote heartbeats every minute; 150s is two and a half missed beats
+  // (same threshold as the iOS and Android apps).
+  const GATE_HEARTBEAT_TIMEOUT_MS = 150_000;
+
+  const gateIndicator = (): { color: string; label: string } => {
+    const hb = lastHeartbeatRef.current;
+    const connectedAt = connectedAtRef.current ?? nowTick;
+    // Stale = had a heartbeat but none since, or connected that long and never heard one.
+    const hbStale = nowTick - (hb ?? connectedAt) > GATE_HEARTBEAT_TIMEOUT_MS;
+
+    if (gatePresence === 'offline') {
+      const since = gateOfflineSince
+        ? ` since ${gateOfflineSince.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+        : '';
+      return { color: '#f44336', label: `Gate offline${since}` };
+    }
+    if (gatePresence === 'online') {
+      // Connected to the broker but not heartbeating: hung process.
+      return hbStale
+        ? { color: '#FF9800', label: 'Gate not responding' }
+        : { color: '#4CAF50', label: 'Gate online' };
+    }
+    // No presence yet (older gate-remote build): heartbeats alone decide.
+    if (hb !== null && !hbStale) return { color: '#4CAF50', label: 'Gate online' };
+    if (hbStale) return { color: '#f44336', label: 'Gate offline' };
+    return { color: '#9E9E9E', label: 'Checking gate…' };
+  };
+
   const renderMainScreen = () => (
     <View style={[styles.container]}>
       <Text style={styles.title}>Gate Control</Text>
@@ -1064,8 +1162,17 @@ export default function App() {
         <View style={styles.statusContainer}>
           <View style={[styles.connectionDot, { backgroundColor: statusDotColor }]} />
           <Text style={[styles.status, status.includes('Error') && styles.error]}>{capitalizeFirst(status)}</Text>
+          {isConnected && (() => {
+            const gate = gateIndicator();
+            return (
+              <>
+                <View style={[styles.connectionDot, styles.gateDot, { backgroundColor: gate.color }]} />
+                <Text style={styles.status}>{gate.label}</Text>
+              </>
+            );
+          })()}
         </View>
-        <TouchableOpacity 
+        <TouchableOpacity
           style={styles.logoutButton}
           {...handleTouch(handleLogout)}>
           <MaterialIcons name="logout" size={24} color="#007AFF" />
@@ -1440,6 +1547,9 @@ const styles = StyleSheet.create({
     height: 10,
     borderRadius: 5,
     marginRight: 0,
+  },
+  gateDot: {
+    marginLeft: 16,
   },
   notificationOverlay: {
     position: 'absolute',
