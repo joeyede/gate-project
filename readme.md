@@ -81,8 +81,9 @@ heartbeats alone decide.
 
 ### Installation
 
-1. Set up SSH access: add a `gate-pi` host to `~/.ssh/config` (PiTunnel `uk1.pitunnel.net`,
-   port from the PiTunnel dashboard, key `~/.ssh/id_ed25519`). See
+1. Set up SSH access: install Tailscale on your machine (same account as the Pi, which is
+   `jgate` in the tailnet) and add a `gate-pi` host to `~/.ssh/config` pointing at the Pi's
+   Tailscale address, key `~/.ssh/id_ed25519`. See
    [gate-remote/deploy/deploy.md](gate-remote/deploy/deploy.md).
 
 1. Install the service on the Raspberry Pi (first time only):
