@@ -69,8 +69,8 @@ Prefix `gate` (the Android/iOS apps' DRY RUN mode uses `gate/test` for all of th
   replies `{"status":"success|failed","action":...,"error"?}` after pulsing GPIO.
 - `<prefix>/status`: heartbeat `{"hb":"<RFC3339>"}` every minute (not retained), plus one
   immediately on connect.
-- `<prefix>/presence`: retained `{"state":"online","since":...,"version":...}` on every
-  (re)connect. A retained Last Will `{"state":"offline"}` is published by the broker about
+- `<prefix>/presence`: retained `{"state":"online","since":...,"version":...}` once
+  connected and subscribed, refreshed with every heartbeat. A retained Last Will `{"state":"offline"}` is published by the broker about
   1.5x the 20 s keepalive after the Pi drops; a clean shutdown publishes offline explicitly.
 
 ### Gate indicator in the apps
@@ -96,8 +96,8 @@ sudo systemctl start gate
 
 1. Deploy (from `gate-remote/`):
 ```bash
-make deploy      # build ARMv6, upload, keep .bak, restart gate.service, show logs
-make rollback    # restore the previous binary
+make deploy      # build ARMv6, upload, keep .prev, restart, verify online (auto-rollback), show logs
+make rollback    # restore gate-remote.prev
 make status      # systemctl status
 make logs        # recent journal
 make deploy PI=joey@<lan-ip>   # same, over the local network
@@ -113,8 +113,8 @@ gate
 - Emulator for the apps' DRY RUN mode: copy `gate-remote/.env.emulator.example` to
   `.env.emulator`, then `make emulator` (= `go run . -prefix gate/test -mock-gpio`)
 - Client can be built using standard Go tools
-- `gate-app/scripts/setup-hooks.js` (run by `npm install`) installs a pre-push hook that bumps
-  the gate-app version only when the pushed commits change `gate-app/`
+- `gate-app/scripts/setup-hooks.js` (run by `npm install`) installs a pre-commit hook that bumps
+  the gate-app patch version (in the same commit) when a commit changes `gate-app/`
 
 ## Circuit board design
 Designed using https://github.com/bancika/diy-layout-creator

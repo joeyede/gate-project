@@ -19,9 +19,15 @@ nano deploy/gate.env
 make deploy
 ```
 
-`make deploy` builds for ARMv6 (version stamped via `-ldflags`), copies the binary to the
-`gate-pi` SSH alias, keeps the previous binary as `gate-remote.bak`, restarts `gate.service`
-and shows the logs. Other targets: `make rollback`, `make status`, `make logs`.
+`make deploy` builds for ARMv6 (version stamped via `-ldflags`) and uploads the binary (as
+`gate-remote.new`) and `deploy/remote.sh` to the `gate-pi` SSH alias. On the Pi the script
+checks the upload's sha256 and that it can sudo systemctl and read the journal, then stops
+`gate.service`, keeps the running binary as `gate-remote.prev` (the older one as `.prev2`),
+swaps in the new one, restarts, and waits up to 30 s for the new process to log
+`Presence: online`. If it doesn't, it prints the journal, restores the previous binary
+(keeping the failed one as `.failed`), restarts it and exits non-zero. Logs are shown either way.
+`make rollback` restores `gate-remote.prev` (keeping the current one as `.rolledback`) and
+verifies it the same way. Other targets: `make status`, `make logs`.
 `make deploy PI=joey@<lan-ip>` deploys over the local network instead.
 
 ## MQTT Topics
@@ -30,9 +36,9 @@ Topic prefix is `gate` (the `-prefix` flag; `gate/test` for the emulator).
 
 | Topic | Direction | Content |
 | ----- | --------- | ------- |
-| `<prefix>/control` | subscribed | `{"action":"full\|pedestrian\|right\|left"}`. If the sender sets an MQTT 5 response topic (`<prefix>/responses/<clientId>`) and correlation data, gate-remote replies `{"status":"success\|failed","action":...,"error"?}` after pulsing GPIO |
+| `<prefix>/control` | subscribed | `{"action":"full\|pedestrian\|right\|left"}`. No broker session is ever resumed (Clean Start, session expiry 0), so commands sent while the Pi is offline are dropped, not replayed; DUP redeliveries and repeated correlation IDs (last 64 / 2 min) are ignored. If the sender sets an MQTT 5 response topic (`<prefix>/responses/<clientId>`) and correlation data, gate-remote replies `{"status":"success\|failed","action":...,"error"?}` after pulsing GPIO |
 | `<prefix>/status` | published | Heartbeat `{"hb":"<RFC3339>"}` every minute, not retained, plus one immediately on connect |
-| `<prefix>/presence` | published | Retained `{"state":"online","since":...,"version":...}` on every (re)connect. Retained Last Will `{"state":"offline"}` (zero delay): the broker publishes it about 1.5x the 20 s keepalive after the Pi drops. SIGTERM/SIGINT publish offline explicitly |
+| `<prefix>/presence` | published | Retained `{"state":"online","since":...,"version":...}` after each (re)connect once the control subscription is acknowledged (a failed subscribe drops the connection to retry), and again with every heartbeat. Retained Last Will `{"state":"offline"}` (zero delay): the broker publishes it about 1.5x the 20 s keepalive after the Pi drops. SIGTERM/SIGINT publish offline explicitly |
 
 ## Emulator (DRY RUN)
 
@@ -44,12 +50,15 @@ make emulator                            # go run . -prefix gate/test -mock-gpio
 ```
 Flags: `-prefix`, `-mock-gpio` (log button presses instead of driving GPIO), `-client-id`
 (default `gate-remote` for prefix `gate`, otherwise `gate-remote-test`).
-Safety checks at startup: `-mock-gpio` with prefix `gate` is refused, client ID `gate-remote`
-with another prefix is refused, and real GPIO works only on linux.
+Safety checks at startup: real GPIO only with prefix `gate` (others need `-mock-gpio`),
+`-mock-gpio` with prefix `gate` is refused, client ID `gate-remote` with another prefix is
+refused, prefixes with `+`, `#`, leading/trailing `/` or empty levels are refused, and real
+GPIO works only on linux. `.env.emulator` is sourced by sh: keep values single-quoted.
 
 ## Development
 
-Run the unit tests (no broker or GPIO needed): `go test ./...`
+Run the unit tests (no broker or GPIO needed): `go test -race ./...`
+Check the Pi-side deploy script: `sh -n deploy/remote.sh`
 Build for Raspberry Pi: `make build`
 Build for Windows (compile only): `make build-windows`
 
