@@ -1,0 +1,73 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project Overview
+
+IoT gate control system with three components:
+- **gate-app** — React Native/Expo mobile app (iOS/Android/Web) that sends MQTT commands
+- **gate-remote** — Go service running on a Raspberry Pi W; subscribes to MQTT and toggles GPIO pins to simulate button presses on the physical gate remote
+- **gate-client** — Go CLI tool for triggering gate operations via HTTP with HMAC-SHA256 auth
+
+## Commands
+
+### gate-app (React Native / Expo)
+```bash
+npm install          # install deps (also runs setup-hooks.js postinstall)
+npm start            # expo start
+npm run ios          # run on iOS
+npm run android      # run on Android
+npm run web          # run in browser
+npm run tunnel       # expose via tunnel
+npm run doctor       # expo-doctor diagnostics
+npm run version:patch / version:minor / version:major  # bump version in package.json + app.json
+```
+
+### gate-remote (Go / Raspberry Pi)
+```bash
+make build           # cross-compile for RPi (GOOS=linux GOARCH=arm GOARM=6)
+make build-windows   # build Windows executable
+make deploy          # build + scp to Pi + restart systemd service (uses hostname)
+make deploy-ip       # same but via IP address
+```
+
+### gate-client (Go CLI)
+```bash
+go build             # produces ./main
+./main --action [full|pedestrian|right|left]
+```
+
+## Architecture
+
+### Communication flow
+```
+gate-app  ──MQTT (TLS 8883)──►  HiveMQ Cloud  ──MQTT──►  gate-remote  ──GPIO──►  physical remote
+```
+- MQTT broker: HiveMQ Cloud free tier
+- Topic: `gate/control`
+- QoS 1, session expiry 60 s, MQTT 5
+
+### gate-app (gate-app/)
+- Single-screen app; all logic lives in `App.tsx`
+- MQTT via `precompiled-mqtt` (MQTT 5) — chosen for ack support
+- Credentials (broker URL, username, password) stored in AsyncStorage
+- Auto-reconnect with UI feedback; connection state drives button availability
+- Debug logging is category-gated behind `DEBUG_ENABLED` master flag (off by default): `DEBUG_STORAGE`, `DEBUG_RECONNECTION`, `DEBUG_MQTT`
+- Version is kept in sync between `package.json` and `app.json` via `scripts/bump-version.js` + `scripts/sync-version.js`
+
+### gate-remote (gate-remote/)
+- `main.go` → initialises GPIO via periph.io, connects MQTT via autopaho, runs forever
+- `mqtt/handler.go` — parses incoming command messages, dispatches to GPIO controller
+- `gpio/controller.go` — maps gate actions to Broadcom pin numbers (GPIO17/24/27/22) and momentarily pulls them low to simulate a button press
+- Deployed as a systemd service; env vars (`MQTT_USERNAME`, `MQTT_PASSWORD`) injected via `deploy/gate-remote.env`
+
+### gate-client (gate-client/)
+- Thin CLI; sends signed HTTP requests (HMAC-SHA256 + timestamp) to a relay endpoint
+- Not the primary control path — gate-app is the main interface
+
+## Key Configuration
+
+- iOS bundle ID / Android package: `com.edelfam.control`
+- Expo project ID: `d487de9b-f372-4ad0-885a-4dc2d6a65c23`
+- OTA updates enabled via Expo
+- Web export deployed to Netlify (`npx expo export`)
