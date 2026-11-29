@@ -14,13 +14,16 @@ PI ?= gate-pi
 BIN := gate-remote
 REMOTE_DIR := /home/joey
 SERVICE := gate.service
+# Reported in the retained gate/presence message, so apps can show which build is running.
+VERSION := $(shell git describe --always --dirty 2>/dev/null || echo dev)
+LDFLAGS := -X github.com/joeyede/gate-remote/mqtt.Version=$(VERSION)
 
 # Raspberry Pi Zero W / Pi 1: ARMv6
 build:
-	GOOS=linux GOARCH=arm GOARM=6 go build -o $(BIN) .
+	GOOS=linux GOARCH=arm GOARM=6 go build -ldflags "$(LDFLAGS)" -o $(BIN) .
 
 build-windows:
-	GOOS=windows GOARCH=amd64 go build -o $(BIN).exe .
+	GOOS=windows GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o $(BIN).exe .
 
 # Upload to a temp name first so a dropped tunnel mid-copy cannot leave a
 # half-written binary in place, keep the previous binary as .bak, then swap

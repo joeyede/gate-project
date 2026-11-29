@@ -16,11 +16,21 @@ import (
 )
 
 const (
-	TopicGateControl  = "gate/control"
-	TopicGateStatus   = "gate/status"
+	TopicGateControl = "gate/control"
+	// Heartbeat every minute, not retained. Existing app versions treat ANY message on
+	// this topic as "gate alive", so it must only ever carry heartbeats — presence
+	// (including the offline Will) goes on its own topic below.
+	TopicGateStatus = "gate/status"
+	// Retained online/offline state. Apps get the current value the moment they
+	// subscribe; the broker publishes the offline Will if this process drops off
+	// without a clean shutdown (power, network, crash).
+	TopicGatePresence = "gate/presence"
 	QosLevel          = 1
 	MQTTSessionExpiry = 60 // Session expiry in seconds
 )
+
+// Version is stamped at build time: -ldflags "-X github.com/joeyede/gate-remote/mqtt.Version=..."
+var Version = "dev"
 
 type GateCommand struct {
 	Action string `json:"action"` // full, pedestrian, right, left
@@ -28,6 +38,22 @@ type GateCommand struct {
 
 type HeartbeatMessage struct {
 	Heartbeat string `json:"hb"`
+}
+
+type PresenceMessage struct {
+	State   string `json:"state"`             // "online" | "offline"
+	Since   string `json:"since,omitempty"`   // RFC3339 UTC, when this state began (online only)
+	Version string `json:"version,omitempty"` // gate-remote build (online only)
+}
+
+func presencePayload(state string, since time.Time) []byte {
+	msg := PresenceMessage{State: state}
+	if state == "online" {
+		msg.Since = since.UTC().Format(time.RFC3339)
+		msg.Version = Version
+	}
+	b, _ := json.Marshal(msg) // cannot fail: plain strings
+	return b
 }
 
 type MQTTHandler struct {
@@ -58,6 +84,16 @@ func NewHandler(broker, clientID string, controller *gpio.Controller) (*MQTTHand
 		},
 		ConnectUsername: os.Getenv("MQTT_USERNAME"),
 		ConnectPassword: []byte(os.Getenv("MQTT_PASSWORD")),
+		// Published by the broker, retained, if the connection is lost without a clean
+		// DISCONNECT. Zero delay: report offline as soon as the broker notices (~1.5x
+		// KeepAlive). A reconnect publishes "online" again, overwriting it.
+		WillMessage: &paho.WillMessage{
+			Topic:   TopicGatePresence,
+			QoS:     QosLevel,
+			Retain:  true,
+			Payload: presencePayload("offline", time.Time{}),
+		},
+		WillProperties: &paho.WillProperties{WillDelayInterval: new(uint32)},
 		OnConnectionUp: func(cm *autopaho.ConnectionManager, connAck *paho.Connack) {
 			if !connectionLogged {
 				log.Println("Connected to MQTT broker")
@@ -70,6 +106,10 @@ func NewHandler(broker, clientID string, controller *gpio.Controller) (*MQTTHand
 			}); err != nil {
 				log.Printf("Failed to subscribe: %v", err)
 			}
+			// Runs on every (re)connect. Uses cm rather than h.client, which is not yet
+			// assigned during the first connection.
+			publishPresence(cm, "online")
+			publishHeartbeat(cm) // don't make apps wait up to a minute for the first beat
 		},
 		OnConnectError: func(err error) {
 			log.Printf("Connection error: %v", err)
@@ -168,25 +208,20 @@ func (h *MQTTHandler) startHeartbeat(ctx context.Context) {
 	for {
 		select {
 		case <-ticker.C:
-			h.publishHeartbeat(ctx)
+			publishHeartbeat(h.client)
 		case <-h.stopHB:
 			return
 		}
 	}
 }
 
-func (h *MQTTHandler) publishHeartbeat(ctx context.Context) {
-	msg := HeartbeatMessage{
+func publishHeartbeat(cm *autopaho.ConnectionManager) {
+	payload, _ := json.Marshal(HeartbeatMessage{
 		Heartbeat: time.Now().UTC().Format(time.RFC3339),
-	}
-
-	payload, err := json.Marshal(msg)
-	if err != nil {
-		log.Printf("Error marshaling heartbeat: %v", err)
-		return
-	}
-
-	if _, err := h.client.Publish(ctx, &paho.Publish{
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := cm.Publish(ctx, &paho.Publish{
 		QoS:     QosLevel,
 		Topic:   TopicGateStatus,
 		Payload: payload,
@@ -195,7 +230,27 @@ func (h *MQTTHandler) publishHeartbeat(ctx context.Context) {
 	}
 }
 
+func publishPresence(cm *autopaho.ConnectionManager, state string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := cm.Publish(ctx, &paho.Publish{
+		QoS:     QosLevel,
+		Topic:   TopicGatePresence,
+		Retain:  true,
+		Payload: presencePayload(state, time.Now()),
+	}); err != nil {
+		log.Printf("Error publishing presence %q: %v", state, err)
+		return
+	}
+	log.Printf("Presence: %s", state)
+}
+
+// Close announces offline and disconnects. A clean DISCONNECT makes the broker discard
+// the Will, so the offline state has to be published explicitly here.
 func (h *MQTTHandler) Close() {
 	close(h.stopHB)
-	h.client.Disconnect(context.Background())
+	publishPresence(h.client, "offline")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	h.client.Disconnect(ctx)
 }
