@@ -1,6 +1,6 @@
 {
   "name": "gate-app",
-  "version": "1.0.22",
+  "version": "1.0.23",
   "main": "index.ts",
   "scripts": {
     "start": "expo start",
@@ -15,20 +15,22 @@
     "postinstall": "node scripts/setup-hooks.js"
   },
   "dependencies": {
-    "@expo/config-plugins": "~10.0.0",
+    "@expo/config-plugins": "~10.1.1",
     "@expo/metro-config": "~0.20.0",
-    "@expo/metro-runtime": "~5.0.4",
+    "@expo/metro-runtime": "~5.0.5",
     "@expo/vector-icons": "^14.0.0",
     "@react-native-async-storage/async-storage": "2.1.2",
     "buffer": "^6.0.3",
-    "expo": "53.0.9",
-    "expo-clipboard": "~7.1.4",
-    "expo-dev-client": "~5.1.8",
+    "expo": "~53.0.27",
+    "expo-asset": "~11.1.7",
+    "expo-clipboard": "~7.1.5",
+    "expo-dev-client": "~5.2.4",
+    "expo-font": "~13.3.2",
     "expo-status-bar": "~2.2.3",
     "precompiled-mqtt": "^4.3.14-beta",
     "react": "19.0.0",
     "react-dom": "19.0.0",
-    "react-native": "0.79.2",
+    "react-native": "0.79.6",
     "react-native-web": "^0.20.0"
   },
   "devDependencies": {
@@ -45,5 +47,10 @@
   "expo": {
     "jsEngine": "hermes"
   },
-  "private": true
+  "private": true,
+  "overrides": {
+    "expo-file-system": {
+      "expo": "$expo"
+    }
+  }
 }
