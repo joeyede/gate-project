@@ -30,14 +30,22 @@ sudo systemctl start gate
 
 ## SSH access for `make deploy`
 
+The Pi is reached over **Tailscale**: it is in the tailnet as `jgate` with a fixed `100.x`
+address, so there is no port to keep updating. Tailscale is installed on the Pi from
+Tailscale's apt repository (`pkgs.tailscale.com/stable/raspbian bookworm`), with key expiry
+disabled for the Pi in the admin console so it never needs re-authenticating remotely.
+The dev machine needs the Tailscale app, signed in to the same account.
+
 `make deploy` uses the SSH alias `gate-pi`, defined in `~/.ssh/config`:
 ```
 Host gate-pi
-    HostName uk1.pitunnel.net
-    Port <tunnel port from the PiTunnel dashboard>
+    HostName <Pi's Tailscale address: `tailscale ip -4 jgate`>
     User joey
     IdentityFile ~/.ssh/id_ed25519
 ```
-The PiTunnel port changes when the tunnel is recreated: update `~/.ssh/config`.
+Use the `100.x` address rather than the name `jgate` so it keeps working if
+"Use Tailscale DNS" is turned off. PiTunnel (`uk1.pitunnel.net`, port from its dashboard,
+which changes whenever the tunnel is recreated) is kept as a fallback alias, e.g.
+`gate-pi-tunnel`: `make deploy PI=gate-pi-tunnel`.
 Key auth: copy the public key with `ssh-copy-id -i ~/.ssh/id_ed25519.pub gate-pi`.
 On the local network use `make deploy PI=joey@<lan-ip>`.

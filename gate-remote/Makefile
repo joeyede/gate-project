@@ -1,15 +1,14 @@
 .PHONY: build build-windows emulator deploy rollback status logs
 
-# SSH alias for the Pi. Defined in ~/.ssh/config (HostName/Port come from the
-# PiTunnel dashboard, the port changes when the tunnel is recreated):
+# SSH alias for the Pi, reached over Tailscale (stable address; see deploy/deploy.md).
+# Defined in ~/.ssh/config:
 #
 #   Host gate-pi
-#       HostName uk1.pitunnel.net
-#       Port <tunnel port>
+#       HostName <the Pi's Tailscale 100.x address, or its tailnet name "jgate">
 #       User joey
 #       IdentityFile ~/.ssh/id_ed25519
 #
-# Override for a one-off, e.g. on the local network: make deploy PI=joey@192.168.4.118
+# Override for a one-off, e.g. on the local network: make deploy PI=joey@<lan-ip>
 PI ?= gate-pi
 BIN := gate-remote
 REMOTE_DIR := /home/joey
@@ -32,7 +31,7 @@ emulator:
 	set -a; . ./.env.emulator; set +a; go run -ldflags "$(LDFLAGS)" . -prefix gate/test -mock-gpio
 
 # Deploy: deploy/remote.sh does the work on the Pi (POSIX sh; check with `sh -n`).
-#  1. Upload the binary as gate-remote.new (a dropped tunnel cannot leave a half-written
+#  1. Upload the binary as gate-remote.new (a dropped connection cannot leave a half-written
 #     binary in place) plus the script; the script checks the sha256 of the upload.
 #  2. Stop, keep the running binary as .prev (the previous .prev becomes .prev2), swap in
 #     the new one, restart.
