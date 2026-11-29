@@ -56,9 +56,22 @@ func presencePayload(state string, since time.Time) []byte {
 	return b
 }
 
+// gateActions is the subset of *gpio.Controller used to act on commands.
+type gateActions interface {
+	PressFullOpen() error
+	PressPedestrian() error
+	PressInnerRight() error
+	PressInnerLeft() error
+}
+
+// publisher is satisfied by *autopaho.ConnectionManager.
+type publisher interface {
+	Publish(context.Context, *paho.Publish) (*paho.PublishResponse, error)
+}
+
 type MQTTHandler struct {
 	client     *autopaho.ConnectionManager
-	controller *gpio.Controller
+	controller gateActions
 	stopHB     chan struct{}
 }
 
@@ -75,7 +88,28 @@ func NewHandler(broker, clientID string, controller *gpio.Controller) (*MQTTHand
 		stopHB:     make(chan struct{}),
 	}
 
-	cliCfg := autopaho.ClientConfig{
+	cliCfg := newClientConfig(u, clientID, h)
+
+	ctx := context.Background()
+	client, err := autopaho.NewConnection(ctx, cliCfg)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create MQTT connection: %w", err)
+	}
+
+	h.client = client
+
+	if err := client.AwaitConnection(ctx); err != nil {
+		return nil, fmt.Errorf("failed to connect to MQTT broker: %w", err)
+	}
+
+	go h.startHeartbeat(ctx)
+
+	return h, nil
+}
+
+// newClientConfig builds the autopaho configuration, including the retained offline Will.
+func newClientConfig(u *url.URL, clientID string, h *MQTTHandler) autopaho.ClientConfig {
+	return autopaho.ClientConfig{
 		ServerUrls:            []*url.URL{u},
 		KeepAlive:             20,
 		SessionExpiryInterval: MQTTSessionExpiry,
@@ -118,87 +152,76 @@ func NewHandler(broker, clientID string, controller *gpio.Controller) (*MQTTHand
 			ClientID: clientID,
 			OnPublishReceived: []func(paho.PublishReceived) (bool, error){
 				func(pr paho.PublishReceived) (bool, error) {
-					log.Printf("Received message on topic %s: %s", pr.Packet.Topic, pr.Packet.Payload)
-
-					// Parse the incoming message
-					var cmd GateCommand
-					if err := json.Unmarshal(pr.Packet.Payload, &cmd); err != nil {
-						log.Printf("Error unmarshaling command: %v", err)
-						return true, nil
-					}
-
-					// Execute command
-					var err error
-					switch cmd.Action {
-					case "full":
-						err = h.controller.PressFullOpen()
-					case "pedestrian":
-						err = h.controller.PressPedestrian()
-					case "right":
-						err = h.controller.PressInnerRight()
-					case "left":
-						err = h.controller.PressInnerLeft()
-					default:
-						log.Printf("Unknown action: %s", cmd.Action)
-						return true, nil
-					}
-					if err != nil {
-						log.Printf("GPIO action error for %s: %v", cmd.Action, err)
-					}
-
-					// Extract response topic and correlation data
-					responseTopic := pr.Packet.Properties.ResponseTopic
-					correlationData := pr.Packet.Properties.CorrelationData
-
-					if responseTopic != "" {
-						// Prepare acknowledgment message
-						ack := map[string]string{
-							"status": "success",
-							"action": cmd.Action,
-						}
-						if err != nil {
-							ack["status"] = "failed"
-							ack["error"] = err.Error()
-						}
-						ackPayload, err := json.Marshal(ack)
-						if err != nil {
-							log.Printf("Error marshaling acknowledgment: %v", err)
-							return true, nil
-						}
-
-						// Publish acknowledgment
-						if _, err := h.client.Publish(context.Background(), &paho.Publish{
-							QoS:     QosLevel,
-							Topic:   responseTopic,
-							Payload: ackPayload,
-							Properties: &paho.PublishProperties{
-								CorrelationData: correlationData,
-							},
-						}); err != nil {
-							log.Printf("Error publishing acknowledgment: %v", err)
-						}
-					}
-
+					handleCommand(pr.Packet, h.controller, h.client)
 					return true, nil
 				}},
 		},
 	}
+}
 
-	ctx := context.Background()
-	client, err := autopaho.NewConnection(ctx, cliCfg)
+// handleCommand parses a gate/control message, runs the GPIO action and, when the sender
+// supplied a response topic, publishes the acknowledgment with the same correlation data.
+func handleCommand(pkt *paho.Publish, actions gateActions, pub publisher) {
+	log.Printf("Received message on topic %s: %s", pkt.Topic, pkt.Payload)
+
+	// Parse the incoming message
+	var cmd GateCommand
+	if err := json.Unmarshal(pkt.Payload, &cmd); err != nil {
+		log.Printf("Error unmarshaling command: %v", err)
+		return
+	}
+
+	// Execute command
+	var err error
+	switch cmd.Action {
+	case "full":
+		err = actions.PressFullOpen()
+	case "pedestrian":
+		err = actions.PressPedestrian()
+	case "right":
+		err = actions.PressInnerRight()
+	case "left":
+		err = actions.PressInnerLeft()
+	default:
+		log.Printf("Unknown action: %s", cmd.Action)
+		return
+	}
 	if err != nil {
-		return nil, fmt.Errorf("failed to create MQTT connection: %w", err)
+		log.Printf("GPIO action error for %s: %v", cmd.Action, err)
 	}
 
-	h.client = client
+	// Extract response topic and correlation data
+	responseTopic := pkt.Properties.ResponseTopic
+	correlationData := pkt.Properties.CorrelationData
 
-	if err := client.AwaitConnection(ctx); err != nil {
-		return nil, fmt.Errorf("failed to connect to MQTT broker: %w", err)
+	if responseTopic != "" {
+		// Prepare acknowledgment message
+		ack := map[string]string{
+			"status": "success",
+			"action": cmd.Action,
+		}
+		if err != nil {
+			ack["status"] = "failed"
+			ack["error"] = err.Error()
+		}
+		ackPayload, err := json.Marshal(ack)
+		if err != nil {
+			log.Printf("Error marshaling acknowledgment: %v", err)
+			return
+		}
+
+		// Publish acknowledgment
+		if _, err := pub.Publish(context.Background(), &paho.Publish{
+			QoS:     QosLevel,
+			Topic:   responseTopic,
+			Payload: ackPayload,
+			Properties: &paho.PublishProperties{
+				CorrelationData: correlationData,
+			},
+		}); err != nil {
+			log.Printf("Error publishing acknowledgment: %v", err)
+		}
 	}
-
-	go h.startHeartbeat(ctx)
-
-	return h, nil
 }
 
 func (h *MQTTHandler) startHeartbeat(ctx context.Context) {
@@ -215,7 +238,7 @@ func (h *MQTTHandler) startHeartbeat(ctx context.Context) {
 	}
 }
 
-func publishHeartbeat(cm *autopaho.ConnectionManager) {
+func publishHeartbeat(cm publisher) {
 	payload, _ := json.Marshal(HeartbeatMessage{
 		Heartbeat: time.Now().UTC().Format(time.RFC3339),
 	})
@@ -230,7 +253,7 @@ func publishHeartbeat(cm *autopaho.ConnectionManager) {
 	}
 }
 
-func publishPresence(cm *autopaho.ConnectionManager, state string) {
+func publishPresence(cm publisher, state string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if _, err := cm.Publish(ctx, &paho.Publish{
