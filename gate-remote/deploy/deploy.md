@@ -1,6 +1,14 @@
 # Installing the service on the Pi (first time only)
 
-After the first install, use `make deploy` from gate-remote/ (see ../README.md).
+After the first install, use `make deploy` from gate-remote/ (see ../README.md). It needs
+passwordless `sudo systemctl stop/restart gate.service` and read access to the service's
+journal (passwordless `sudo journalctl`, or membership of the `systemd-journal` group);
+it checks both before changing anything.
+
+`gate.service` is only installed by the steps below; `make deploy` does not update it. After
+changing it (e.g. the removal of the no-op `Environment=MQTT_USERNAME=${MQTT_USERNAME}` /
+`MQTT_PASSWORD` lines, which `EnvironmentFile` already provides), re-copy it and run
+`sudo systemctl daemon-reload`.
 
 ```bash
 # Create secure directory for environment file
