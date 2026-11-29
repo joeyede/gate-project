@@ -1,50 +1,22 @@
-//go:build windows
-// +build windows
-
 package gpio
 
-import (
-	"log"
-	"time"
-)
+import "log"
 
-type Controller struct {
-	// No actual pins needed for mock
-}
+// MockController logs button presses instead of driving GPIO pins. It builds on every
+// platform and is used for emulator mode (-mock-gpio).
+type MockController struct{}
 
-func NewController() (*Controller, error) {
-	log.Println("Initializing Mock GPIO Controller for Windows")
-	return &Controller{}, nil
-}
+func NewMockController() *MockController { return &MockController{} }
 
-func (c *Controller) pressButton(_ interface{}) error {
-	log.Println("Mock: Pressing button")
-	time.Sleep(1000 * time.Millisecond)
-	log.Println("Mock: Released button")
+func (m *MockController) press(name string) error {
+	log.Printf("MOCK press: %s", name)
 	return nil
 }
 
-func (c *Controller) PressFullOpen() error {
-	log.Println("Mock: Full Open pressed")
-	return c.pressButton(nil)
-}
+func (m *MockController) PressFullOpen() error   { return m.press("full") }
+func (m *MockController) PressPedestrian() error { return m.press("pedestrian") }
+func (m *MockController) PressInnerRight() error { return m.press("right") }
+func (m *MockController) PressInnerLeft() error  { return m.press("left") }
 
-func (c *Controller) PressPedestrian() error {
-	log.Println("Mock: Pedestrian pressed")
-	return c.pressButton(nil)
-}
-
-func (c *Controller) PressInnerRight() error {
-	log.Println("Mock: Inner Right pressed")
-	return c.pressButton(nil)
-}
-
-func (c *Controller) PressInnerLeft() error {
-	log.Println("Mock: Inner Left pressed")
-	return c.pressButton(nil)
-}
-
-func (c *Controller) Cleanup() error {
-	log.Println("Mock: Cleanup called")
-	return nil
-}
+// Cleanup is a no-op; there are no pins to release.
+func (m *MockController) Cleanup() error { return nil }

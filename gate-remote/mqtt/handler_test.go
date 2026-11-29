@@ -34,7 +34,7 @@ func (f *fakeActions) PressInnerLeft() error  { f.calls = append(f.calls, "left"
 
 func TestClientConfigWill(t *testing.T) {
 	u, _ := url.Parse("tls://broker.example:8883")
-	cfg := newClientConfig(u, "gate-test", &MQTTHandler{})
+	cfg := newClientConfig(u, "gate-test", &MQTTHandler{topics: topicsFor("gate")})
 
 	w := cfg.WillMessage
 	if w == nil {
@@ -69,7 +69,7 @@ func TestClientConfigWill(t *testing.T) {
 func TestPublishPresenceOnline(t *testing.T) {
 	Version = "test-build"
 	f := &fakePublisher{}
-	publishPresence(f, "online")
+	publishPresence(f, topicsFor("gate"), "online")
 	if len(f.pubs) != 1 {
 		t.Fatalf("publishes = %d", len(f.pubs))
 	}
@@ -91,7 +91,7 @@ func TestPublishPresenceOnline(t *testing.T) {
 
 func TestPublishPresenceOffline(t *testing.T) {
 	f := &fakePublisher{}
-	publishPresence(f, "offline")
+	publishPresence(f, topicsFor("gate"), "offline")
 	if len(f.pubs) != 1 || !f.pubs[0].Retain || f.pubs[0].Topic != "gate/presence" ||
 		string(f.pubs[0].Payload) != `{"state":"offline"}` {
 		t.Errorf("publishes = %+v", f.pubs)
@@ -100,13 +100,13 @@ func TestPublishPresenceOffline(t *testing.T) {
 
 func TestPublishErrorsDoNotPanic(t *testing.T) {
 	f := &fakePublisher{err: errors.New("down")}
-	publishPresence(f, "online")
-	publishHeartbeat(f)
+	publishPresence(f, topicsFor("gate"), "online")
+	publishHeartbeat(f, topicsFor("gate"))
 }
 
 func TestPublishHeartbeat(t *testing.T) {
 	f := &fakePublisher{}
-	publishHeartbeat(f)
+	publishHeartbeat(f, topicsFor("gate"))
 	if len(f.pubs) != 1 {
 		t.Fatalf("publishes = %d", len(f.pubs))
 	}
@@ -124,7 +124,7 @@ func TestPublishHeartbeat(t *testing.T) {
 }
 
 func cmdPacket(payload string, props *paho.PublishProperties) *paho.Publish {
-	return &paho.Publish{Topic: TopicGateControl, Payload: []byte(payload), Properties: props}
+	return &paho.Publish{Topic: "gate/control", Payload: []byte(payload), Properties: props}
 }
 
 func TestHandleCommandDispatch(t *testing.T) {
@@ -228,5 +228,22 @@ func TestPresencePayload(t *testing.T) {
 	// or version: apps derive "offline since" from when they observed it.
 	if got := string(presencePayload("offline", since)); got != `{"state":"offline"}` {
 		t.Errorf("offline payload = %s", got)
+	}
+}
+
+func TestTopicsFor(t *testing.T) {
+	if got := topicsFor("gate"); got != (Topics{"gate/control", "gate/status", "gate/presence"}) {
+		t.Errorf("prod topics changed: %+v", got)
+	}
+	if got := topicsFor("gate/test"); got != (Topics{"gate/test/control", "gate/test/status", "gate/test/presence"}) {
+		t.Errorf("test topics: %+v", got)
+	}
+}
+
+func TestWillUsesConfiguredPresenceTopic(t *testing.T) {
+	u, _ := url.Parse("ssl://example.invalid:8883")
+	cfg := newClientConfig(u, "gate-remote-test", &MQTTHandler{topics: topicsFor("gate/test")})
+	if cfg.WillMessage.Topic != "gate/test/presence" {
+		t.Errorf("will topic = %q", cfg.WillMessage.Topic)
 	}
 }

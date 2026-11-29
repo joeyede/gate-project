@@ -1,4 +1,4 @@
-.PHONY: build build-windows deploy rollback status logs
+.PHONY: build build-windows emulator deploy rollback status logs
 
 # SSH alias for the Pi. Defined in ~/.ssh/config (HostName/Port come from the
 # PiTunnel dashboard, the port changes when the tunnel is recreated):
@@ -24,6 +24,12 @@ build:
 
 build-windows:
 	GOOS=windows GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o $(BIN).exe .
+
+# Run on this machine as a gate emulator for the apps' DRY RUN mode (topic prefix
+# gate/test, GPIO mocked). Credentials come from .env.emulator (see .env.emulator.example).
+emulator:
+	@test -f .env.emulator || { echo "Missing .env.emulator: copy .env.emulator.example to .env.emulator and fill in your broker credentials." >&2; exit 1; }
+	set -a; . ./.env.emulator; set +a; go run -ldflags "$(LDFLAGS)" . -prefix gate/test -mock-gpio
 
 # Upload to a temp name first so a dropped tunnel mid-copy cannot leave a
 # half-written binary in place, keep the previous binary as .bak, then swap

@@ -27,8 +27,9 @@ npm run version:patch / version:minor / version:major  # bump version in package
 ```bash
 make build           # cross-compile for RPi (GOOS=linux GOARCH=arm GOARM=6)
 make build-windows   # build Windows executable
-make deploy          # build + scp to Pi + restart systemd service (uses hostname)
-make deploy-ip       # same but via IP address
+make emulator        # run locally as a gate emulator (prefix gate/test, mock GPIO); needs gate-remote/.env.emulator
+make deploy          # build + scp to Pi + restart systemd service (SSH alias `gate-pi`, via PiTunnel)
+make rollback / status / logs   # restore previous binary / systemctl status / journalctl on the Pi
 ```
 
 ### gate-client (Go CLI)
@@ -59,6 +60,11 @@ gate-app  ──MQTT (TLS 8883)──►  HiveMQ Cloud  ──MQTT──►  gat
 - `main.go` → initialises GPIO via periph.io, connects MQTT via autopaho, runs forever
 - `mqtt/handler.go` — parses incoming command messages, dispatches to GPIO controller
 - `gpio/controller.go` — maps gate actions to Broadcom pin numbers (GPIO17/24/27/22) and momentarily pulls them low to simulate a button press
+- `gpio/mock_controller.go` — `MockController` (all platforms) logs "MOCK press: ..." instead of driving pins; the real controller is linux-only
+- Flags: `-prefix` (topic prefix, default `gate`), `-mock-gpio`, `-client-id` (default `gate-remote` for prefix `gate`, else `gate-remote-test`). Topics are `<prefix>/control|status|presence`.
+- **Emulator mode**: the same binary runs on a dev machine for the apps' DRY RUN mode via `make emulator` (= `-prefix gate/test -mock-gpio`). Copy `gate-remote/.env.emulator.example` to `.env.emulator` (gitignored) with HiveMQ credentials.
+- Safety rules (fail fast at startup, before any connection): `-mock-gpio` with prefix `gate` is refused (a mock would ack real commands alongside the Pi); client ID `gate-remote` with any other prefix is refused (the broker would disconnect the real Pi). Real GPIO on non-linux requires `-mock-gpio`.
+- `make deploy` targets the `gate-pi` SSH alias (defined in `~/.ssh/config`, HostName/Port from the PiTunnel dashboard); override with `make deploy PI=user@host`.
 - Deployed as a systemd service; env vars (`MQTT_USERNAME`, `MQTT_PASSWORD`) injected via `deploy/gate-remote.env`
 
 ### gate-client (gate-client/)

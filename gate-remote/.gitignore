@@ -19,3 +19,6 @@ gate-remote.exe
 .vscode/
 *.swp
 *.swo
+
+# Local emulator credentials
+.env.emulator
