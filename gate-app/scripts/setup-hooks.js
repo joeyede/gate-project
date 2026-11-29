@@ -15,9 +15,33 @@ if (!fs.existsSync(gitHooksDir)) {
     fs.mkdirSync(gitHooksDir, { recursive: true });
 }
 
-// Create pre-push hook with PowerShell-compatible commands
+// Create pre-push hook (POSIX sh; Git for Windows runs it with its bundled sh).
+// The version is bumped only when the commits being pushed change something under
+// gate-app/ — a push that only touches gate-remote/ or gate-client/ leaves it alone.
 const prePushHook = `#!/bin/sh
-# Auto-increment version on push
+# Auto-increment the gate-app version on push, only when gate-app/ changed.
+# Git feeds one line per ref being pushed: <local ref> <local sha> <remote ref> <remote sha>
+zero=0000000000000000000000000000000000000000
+changed=
+while read local_ref local_sha remote_ref remote_sha; do
+    [ "$local_sha" = "$zero" ] && continue   # deleting a remote branch
+    if [ "$remote_sha" = "$zero" ]; then
+        # New branch: compare against where it forked from main.
+        base=$(git merge-base "$local_sha" origin/main 2>/dev/null)
+    else
+        base=$remote_sha
+    fi
+    # If the base is unknown locally, err on the side of bumping.
+    if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+        changed=1
+    elif [ -n "$(git diff --name-only "$base" "$local_sha" -- gate-app/)" ]; then
+        changed=1
+    fi
+done
+if [ -z "$changed" ]; then
+    echo "ℹ️  No gate-app changes in this push; skipping version bump"
+    exit 0
+fi
 echo "🔄 Auto-incrementing version..."
 cd gate-app
 npm run version:patch
