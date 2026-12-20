@@ -83,5 +83,5 @@ gate-app  ──MQTT (WSS 8084)──►  EMQX Cloud  ──MQTT (TLS 8883)─�
 
 - iOS bundle ID / Android package: `com.edelfam.control`
 - Expo project ID: `d487de9b-f372-4ad0-885a-4dc2d6a65c23`
-- OTA updates enabled via Expo
+- No working OTA: `app.json` has an `updates` block but `expo-updates` is not installed. The native Expo builds (`com.edelfam.control`) were an early experiment and are not shipped; the real phone apps are the native iOS (ProvGate) and Android repos. gate-app is in practice only the Netlify web app.
 - Web export deployed to Netlify (`npx expo export`)
