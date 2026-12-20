@@ -46,3 +46,57 @@ func TestValidateConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestBrokersFromEnv(t *testing.T) {
+	base := map[string]string{
+		"MQTT_BROKER_URL": "ssl://one.example:8883",
+		"MQTT_USERNAME":   "u1",
+		"MQTT_PASSWORD":   "p1",
+	}
+	with := func(extra map[string]string) func(string) string {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return func(k string) string { return m[k] }
+	}
+	second := map[string]string{
+		"MQTT_BROKER_URL_2": "ssl://two.example:8883",
+		"MQTT_USERNAME_2":   "u2",
+		"MQTT_PASSWORD_2":   "p2",
+	}
+
+	t.Run("one broker", func(t *testing.T) {
+		got, err := brokersFromEnv(with(nil))
+		if err != nil || len(got) != 1 || got[0].URL != base["MQTT_BROKER_URL"] || got[0].Username != "u1" || got[0].Password != "p1" {
+			t.Fatalf("got %+v, %v", got, err)
+		}
+	})
+	t.Run("two brokers", func(t *testing.T) {
+		got, err := brokersFromEnv(with(second))
+		if err != nil || len(got) != 2 || got[1].URL != second["MQTT_BROKER_URL_2"] || got[1].Username != "u2" || got[1].Password != "p2" {
+			t.Fatalf("got %+v, %v", got, err)
+		}
+		if got[0].Name == got[1].Name {
+			t.Fatalf("brokers need distinct names, got %q twice", got[0].Name)
+		}
+	})
+
+	bad := map[string]func(string) string{
+		"no first URL":             func(string) string { return "" },
+		"second same as first":     with(map[string]string{"MQTT_BROKER_URL_2": base["MQTT_BROKER_URL"], "MQTT_USERNAME_2": "u2", "MQTT_PASSWORD_2": "p2"}),
+		"second without user":      with(map[string]string{"MQTT_BROKER_URL_2": "ssl://two.example:8883", "MQTT_PASSWORD_2": "p2"}),
+		"second without password":  with(map[string]string{"MQTT_BROKER_URL_2": "ssl://two.example:8883", "MQTT_USERNAME_2": "u2"}),
+		"second creds without URL": with(map[string]string{"MQTT_USERNAME_2": "u2", "MQTT_PASSWORD_2": "p2"}),
+	}
+	for name, getenv := range bad {
+		t.Run(name, func(t *testing.T) {
+			if got, err := brokersFromEnv(getenv); err == nil {
+				t.Fatalf("expected an error, got %+v", got)
+			}
+		})
+	}
+}

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/joeyede/gate-remote/mqtt"
 )
 
 const (
@@ -58,4 +60,41 @@ func validatePrefix(prefix string) error {
 		}
 	}
 	return nil
+}
+
+// brokersFromEnv reads the broker(s) to connect to. MQTT_BROKER_URL / MQTT_USERNAME /
+// MQTT_PASSWORD are required. MQTT_BROKER_URL_2 / MQTT_USERNAME_2 / MQTT_PASSWORD_2
+// optionally add a second broker, served at the same time (used while moving brokers, so
+// apps on either one can open the gate). Any _2 variable without MQTT_BROKER_URL_2 is
+// refused (likely a typo), as is a second URL equal to the first: the same client ID
+// twice on one broker would make the two connections kick each other off.
+func brokersFromEnv(getenv func(string) string) ([]mqtt.Broker, error) {
+	first := mqtt.Broker{
+		Name:     "b1",
+		URL:      getenv("MQTT_BROKER_URL"),
+		Username: getenv("MQTT_USERNAME"),
+		Password: getenv("MQTT_PASSWORD"),
+	}
+	if first.URL == "" {
+		return nil, errors.New("MQTT_BROKER_URL environment variable must be set")
+	}
+	second := mqtt.Broker{
+		Name:     "b2",
+		URL:      getenv("MQTT_BROKER_URL_2"),
+		Username: getenv("MQTT_USERNAME_2"),
+		Password: getenv("MQTT_PASSWORD_2"),
+	}
+	if second.URL == "" {
+		if second.Username != "" || second.Password != "" {
+			return nil, errors.New("MQTT_USERNAME_2/MQTT_PASSWORD_2 are set but MQTT_BROKER_URL_2 is not")
+		}
+		return []mqtt.Broker{first}, nil
+	}
+	if second.URL == first.URL {
+		return nil, errors.New("MQTT_BROKER_URL_2 is the same as MQTT_BROKER_URL: the two connections would disconnect each other")
+	}
+	if second.Username == "" || second.Password == "" {
+		return nil, errors.New("MQTT_BROKER_URL_2 is set but MQTT_USERNAME_2 or MQTT_PASSWORD_2 is empty")
+	}
+	return []mqtt.Broker{first, second}, nil
 }

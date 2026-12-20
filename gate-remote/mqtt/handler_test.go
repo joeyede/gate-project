@@ -249,3 +249,14 @@ func TestWillUsesConfiguredPresenceTopic(t *testing.T) {
 		t.Errorf("will topic = %q", cfg.WillMessage.Topic)
 	}
 }
+
+// Each broker connects with its own credentials (from Broker), not shared env vars.
+func TestClientConfigUsesHandlerCredentials(t *testing.T) {
+	u, _ := url.Parse("ssl://example.invalid:8883")
+	h := newMQTTHandler("gate", nil)
+	h.username, h.password = "user-b2", "secret-b2"
+	cfg := newClientConfig(u, "gate-remote", h)
+	if cfg.ConnectUsername != "user-b2" || string(cfg.ConnectPassword) != "secret-b2" {
+		t.Fatalf("got username %q password %q", cfg.ConnectUsername, cfg.ConnectPassword)
+	}
+}

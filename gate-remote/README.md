@@ -8,9 +8,19 @@ GPIO-based gate control system for Raspberry Pi using MQTT for communication.
 ```bash
 nano deploy/gate.env
 
+# MQTT_BROKER_URL=ssl://<host>:8883   (overrides the URL in gate.service)
 # MQTT_USERNAME=your_broker_username
 # MQTT_PASSWORD=your_broker_password
 ```
+
+   Optionally add a **second broker**, served at the same time: `MQTT_BROKER_URL_2`,
+   `MQTT_USERNAME_2`, `MQTT_PASSWORD_2`. The Pi then takes commands on both, publishes
+   heartbeats and presence on both, and replies on the broker the command came in on, so
+   apps on either broker work while moving between brokers. Presses are serialized (one
+   button at a time). A broker that is down does not hold up the other: connections start
+   in the background and each comes online on its own. Log lines are tagged `[b1]` / `[b2]`.
+   Startup refuses a second URL equal to the first (same client ID twice on one broker)
+   and half-set `_2` variables.
 
 2. Install the service on the Pi (first time only, see [deploy/deploy.md](deploy/deploy.md)).
 
