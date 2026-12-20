@@ -16,7 +16,7 @@ This project consists of two main components (plus a small CLI, gate-client):
 ## Components
 
 ### Hosting
-MQTT using free tier on [HiveMQ](https://www.hivemq.com/)
+MQTT using the free Serverless tier of [EMQX Cloud](https://www.emqx.com/en/cloud/serverless-mqtt)
 
 you will need to modify gate-remote and gate-app to point at your own instance 
 or an alternative provider. Note app uses MQTT 5 to get acks for commands.
@@ -105,7 +105,7 @@ make deploy PI=joey@<lan-ip>   # same, over the local network
 ```
 
 ### Security
-The system uses HiveMQ credentials so that only authorised users can access the
+The system uses MQTT broker credentials so that only authorised users can access the
 gate
 
 ### Development

@@ -16,7 +16,8 @@ sudo mkdir /etc/gate
 sudo chown root:root /etc/gate
 sudo chmod 700 /etc/gate
 
-# Copy and secure the environment file (MQTT_USERNAME / MQTT_PASSWORD)
+# Copy and secure the environment file (MQTT_USERNAME / MQTT_PASSWORD; optionally
+# MQTT_BROKER_URL, which overrides gate.service, and a second broker's _2 variables)
 sudo cp gate.env /etc/gate/
 sudo chown root:root /etc/gate/gate.env
 sudo chmod 600 /etc/gate/gate.env

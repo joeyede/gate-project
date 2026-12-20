@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"net/url"
-	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -113,8 +112,19 @@ type managedClient interface {
 	Disconnect(context.Context) error
 }
 
+// Broker is one MQTT broker to connect to. Name labels its log lines.
+type Broker struct {
+	Name     string
+	URL      string
+	Username string
+	Password string
+}
+
 type MQTTHandler struct {
 	client     managedClient
+	label      string // "[name] " prefix for this broker's log lines; "" in tests
+	username   string
+	password   string
 	controller gateActions
 	topics     Topics
 	stopHB     chan struct{}
@@ -139,13 +149,21 @@ func newMQTTHandler(prefix string, controller gateActions) *MQTTHandler {
 	}
 }
 
-func NewHandler(broker, clientID, prefix string, controller gateActions) (*MQTTHandler, error) {
-	u, err := url.Parse(broker)
+// NewHandler starts connecting to one broker and returns without waiting for the
+// connection: autopaho keeps retrying in the background, and online presence is only
+// published once connected and subscribed. Not waiting matters with two brokers, where
+// one being down (e.g. a retired one) must not stop the other from serving commands.
+func NewHandler(b Broker, clientID, prefix string, controller gateActions) (*MQTTHandler, error) {
+	u, err := url.Parse(b.URL)
 	if err != nil {
 		return nil, fmt.Errorf("invalid broker URL: %w", err)
 	}
 
 	h := newMQTTHandler(prefix, controller)
+	if b.Name != "" {
+		h.label = "[" + b.Name + "] "
+	}
+	h.username, h.password = b.Username, b.Password
 	cliCfg := newClientConfig(u, clientID, h)
 
 	ctx := context.Background()
@@ -157,10 +175,6 @@ func NewHandler(broker, clientID, prefix string, controller gateActions) (*MQTTH
 	// Callbacks never read h.client (they get the connection or client as an argument),
 	// so assigning it after NewConnection has started is race-free.
 	h.client = client
-
-	if err := client.AwaitConnection(ctx); err != nil {
-		return nil, fmt.Errorf("failed to connect to MQTT broker: %w", err)
-	}
 
 	h.hbDone.Add(1)
 	go func() {
@@ -191,8 +205,8 @@ func newClientConfig(u *url.URL, clientID string, h *MQTTHandler) autopaho.Clien
 		TlsCfg: &tls.Config{
 			MinVersion: tls.VersionTLS12,
 		},
-		ConnectUsername: os.Getenv("MQTT_USERNAME"),
-		ConnectPassword: []byte(os.Getenv("MQTT_PASSWORD")),
+		ConnectUsername: h.username,
+		ConnectPassword: []byte(h.password),
 		// Published by the broker, retained, if the connection is lost without a clean
 		// DISCONNECT. Zero delay: report offline as soon as the broker notices (~1.5x
 		// KeepAlive). A reconnect publishes "online" again, overwriting it.
@@ -207,14 +221,14 @@ func newClientConfig(u *url.URL, clientID string, h *MQTTHandler) autopaho.Clien
 			h.onConnectionUp(cm)
 		},
 		OnConnectError: func(err error) {
-			log.Printf("Connection error: %v", err)
+			log.Printf("%sConnection error: %v", h.label, err)
 		},
 		ClientConfig: paho.ClientConfig{
 			ClientID: clientID,
 			OnPublishReceived: []func(paho.PublishReceived) (bool, error){
 				func(pr paho.PublishReceived) (bool, error) {
 					if pr.Client == nil { // never expected; avoids a nil-pointer publisher
-						log.Printf("Dropping message on %s: no client to reply on", pr.Packet.Topic)
+						log.Printf("%sDropping message on %s: no client to reply on", h.label, pr.Packet.Topic)
 						return true, nil
 					}
 					// Reply on the client that received the message, not h.client.
@@ -223,11 +237,11 @@ func newClientConfig(u *url.URL, clientID string, h *MQTTHandler) autopaho.Clien
 				}},
 			OnClientError: func(err error) {
 				h.ready.Store(false)
-				log.Printf("Connection lost: %v", err)
+				log.Printf("%sConnection lost: %v", h.label, err)
 			},
 			OnServerDisconnect: func(d *paho.Disconnect) {
 				h.ready.Store(false)
-				log.Printf("Server disconnected us (reason %d)", d.ReasonCode)
+				log.Printf("%sServer disconnected us (reason %d)", h.label, d.ReasonCode)
 			},
 		},
 	}
@@ -249,7 +263,7 @@ func cleanStartAlways(cp *paho.Connect, _ *url.URL) (*paho.Connect, error) {
 // connected but deaf (and looking online).
 func (h *MQTTHandler) onConnectionUp(c connection) {
 	h.ready.Store(false)
-	log.Println("Connected to MQTT broker")
+	log.Printf("%sConnected to MQTT broker", h.label)
 
 	ctx, cancel := context.WithTimeout(context.Background(), subscribeTimeout)
 	sa, err := c.Subscribe(ctx, &paho.Subscribe{
@@ -262,17 +276,17 @@ func (h *MQTTHandler) onConnectionUp(c connection) {
 		err = subackError(sa)
 	}
 	if err != nil {
-		log.Printf("Failed to subscribe to %s: %v; dropping the connection to retry", h.topics.Control, err)
+		log.Printf("%sFailed to subscribe to %s: %v; dropping the connection to retry", h.label, h.topics.Control, err)
 		c.TerminateConnectionForTest()
 		return
 	}
-	log.Printf("Subscribed to %s", h.topics.Control)
+	log.Printf("%sSubscribed to %s", h.label, h.topics.Control)
 
 	since := time.Now()
 	h.onlineSince.Store(since.UnixNano())
 	h.ready.Store(true)
 	if err := publishPresence(c, h.topics, "online", since); err == nil {
-		log.Printf("Presence: online")
+		log.Printf("%sPresence: online", h.label)
 	}
 	publishHeartbeat(c, h.topics) // don't make apps wait up to a minute for the first beat
 }
@@ -296,7 +310,7 @@ func subackError(sa *paho.Suback) error {
 // physical gate press happening twice.
 func (h *MQTTHandler) handlePublish(pkt *paho.Publish, pub publisher) {
 	if pkt.Duplicate() {
-		log.Printf("Ignoring redelivered (DUP) message on %s: %s", pkt.Topic, pkt.Payload)
+		log.Printf("%sIgnoring redelivered (DUP) message on %s: %s", h.label, pkt.Topic, pkt.Payload)
 		return
 	}
 	// Commands without correlation data (CLI, old clients) cannot be deduplicated and
@@ -304,9 +318,12 @@ func (h *MQTTHandler) handlePublish(pkt *paho.Publish, pub publisher) {
 	if pkt.Properties != nil && len(pkt.Properties.CorrelationData) > 0 {
 		key := pkt.Properties.ResponseTopic + "\x00" + string(pkt.Properties.CorrelationData)
 		if h.recent.seen(key, time.Now()) {
-			log.Printf("Ignoring repeated command (correlation %q) on %s: %s", pkt.Properties.CorrelationData, pkt.Topic, pkt.Payload)
+			log.Printf("%sIgnoring repeated command (correlation %q) on %s: %s", h.label, pkt.Properties.CorrelationData, pkt.Topic, pkt.Payload)
 			return
 		}
+	}
+	if h.label != "" {
+		log.Printf("%scommand received", h.label)
 	}
 	handleCommand(pkt, h.controller, pub)
 }
@@ -489,12 +506,12 @@ func (h *MQTTHandler) Close() {
 		h.hbDone.Wait() // a beat in progress must not re-publish online after offline
 		h.ready.Store(false)
 		if err := publishPresence(h.client, h.topics, "offline", time.Time{}); err == nil {
-			log.Printf("Presence: offline")
+			log.Printf("%sPresence: offline", h.label)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := h.client.Disconnect(ctx); err != nil {
-			log.Printf("Disconnect: %v", err)
+			log.Printf("%sDisconnect: %v", h.label, err)
 		}
 	})
 }
