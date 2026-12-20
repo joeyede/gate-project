@@ -719,7 +719,7 @@ export default function App() {
 
       try {
         const clientId = 'gate_app_' + Math.random().toString(16).substr(2, 8);
-        const connectUrl = 'wss://3b62666a86a14b23956244c4308bad76.s1.eu.hivemq.cloud:8884/mqtt';
+        const connectUrl = 'wss://k6106699.aka.eu-central-1.emqxsl.com:8084/mqtt';
         
         debugLog('Creating new MQTT connection...', 'info', 'mqtt');
         setStatus('Connecting...');

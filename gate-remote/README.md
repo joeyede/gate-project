@@ -4,12 +4,12 @@ GPIO-based gate control system for Raspberry Pi using MQTT for communication.
 
 ## Setup
 
-1. Create the credentials file (gitignored) and fill in your HiveMQ credentials:
+1. Create the credentials file (gitignored) and fill in your EMQX broker credentials:
 ```bash
 nano deploy/gate.env
 
-# MQTT_USERNAME=your_hivemq_username
-# MQTT_PASSWORD=your_hivemq_password
+# MQTT_USERNAME=your_broker_username
+# MQTT_PASSWORD=your_broker_password
 ```
 
 2. Install the service on the Pi (first time only, see [deploy/deploy.md](deploy/deploy.md)).
@@ -65,5 +65,5 @@ Build for Windows (compile only): `make build-windows`
 ## Security
 Communication is secured using:
 - TLS 1.2+ encryption
-- HiveMQ Cloud authentication
+- EMQX Cloud authentication
 - Topic-based access control
